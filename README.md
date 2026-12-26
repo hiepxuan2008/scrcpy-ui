@@ -1,3 +1,17 @@
+# Scrcpy Menu for macOS
+
+This fork adds a native device picker to the macOS menu bar. Click the phone
+icon and choose **Mirror** next to a USB device, a wireless device already
+connected through ADB, or a running Android emulator. Choose **Stop** to end
+that device’s session.
+
+<img src="assets/scrcpy-menu.png" width="386" alt="Scrcpy Menu showing Mirror controls for a USB phone, a wireless phone, and an emulator" />
+
+[Build and run Scrcpy Menu](macos/README.md) on macOS 13 or later with
+your existing scrcpy and ADB installation.
+
+---
+
 > [!WARNING]
 > **This GitHub repo (<https://github.com/Genymobile/scrcpy>) is the only official
 source for the project. Do not download releases from random websites, even if
@@ -17,8 +31,6 @@ installed on the device. It works on _Linux_, _Windows_, and _macOS_.
 [![Linux](https://img.shields.io/badge/Linux-download-orange?style=for-the-badge&logo=linux)](doc/linux.md)&nbsp;
 [![Windows](https://img.shields.io/badge/Windows-download-blue?style=for-the-badge&logo=windows)](doc/windows.md)&nbsp;
 [![macOS](https://img.shields.io/badge/macOS-download-brightgreen?style=for-the-badge&logo=apple)](doc/macos.md)&nbsp;
-
-On macOS, you can also [build the menu bar device picker](macos/README.md).
 
 ![screenshot](assets/screenshot-debian-600.jpg)
 

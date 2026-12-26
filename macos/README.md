@@ -3,6 +3,8 @@
 A native menu bar picker for macOS 13 or later. It runs the installed
 `scrcpy` executable. Building the Android server or the C client is unnecessary.
 
+<img src="../assets/scrcpy-menu.png" width="386" alt="Scrcpy Menu showing Mirror controls for a USB phone, a wireless phone, and an emulator" />
+
 ## Build and run
 
 Install Xcode Command Line Tools, [scrcpy and ADB](../doc/macos.md).

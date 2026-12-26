@@ -5,6 +5,17 @@ A native menu bar picker for macOS 13 or later. It runs the installed
 
 <img src="../assets/scrcpy-menu.png" width="386" alt="Scrcpy Menu showing Mirror controls for a USB phone, a wireless phone, and an emulator" />
 
+## Download and install
+
+[Download the universal ZIP](https://github.com/hiepxuan2008/scrcpy-ui/releases/download/menu-v1.0/Scrcpy-Menu-1.0-macOS-universal.zip)
+for Apple Silicon and Intel Macs. Install [scrcpy and ADB](../doc/macos.md)
+separately. Unzip the download, move **Scrcpy Menu.app** to Applications,
+and open it.
+
+The app is ad hoc signed and has not been notarized by Apple. macOS may
+block it on first launch. The [release page](https://github.com/hiepxuan2008/scrcpy-ui/releases/tag/menu-v1.0)
+includes a SHA-256 checksum.
+
 ## Build and run
 
 Install Xcode Command Line Tools, [scrcpy and ADB](../doc/macos.md).
@@ -18,6 +29,8 @@ open "macos/build/Scrcpy Menu.app"
 You can copy the app to Applications. It looks for both tools in the launch
 environment's PATH, Android SDK platform-tools directories, /opt/homebrew/bin
 and /usr/local/bin.
+
+## Use the picker
 
 Click the phone icon in the menu bar. Choose **Mirror** on the row matching
 the device serial. USB devices, running emulators and already connected

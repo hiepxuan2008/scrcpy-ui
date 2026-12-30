@@ -37,6 +37,19 @@ the device serial. USB devices, running emulators and already connected
 wireless devices appear in the list. The picker checks ADB every three
 seconds while open. Press Command-R to refresh immediately.
 
+The picker discovers identifiable local ADB servers and combines their devices,
+including emulators and physical devices. It uses each server's own adb
+executable for listing and mirroring. Discovery depends on local process and
+listener visibility; failures are reported in the picker.
+
+If no server is discovered, the picker uses the default port 5037 only when it
+is free. It does not probe an occupied port whose server cannot be identified.
+
+In the local build, enable **Launch at Mac Sign-In** to reopen Scrcpy Menu whenever
+you sign in, including after restarting your Mac. If macOS requires approval,
+choose **Approve in System Settings…** and enable Scrcpy Menu. Mirroring
+still starts manually.
+
 **Stop** closes a mirror started from this picker. Quitting the picker
 leaves open mirrors running. Close those windows directly to end them.
 
@@ -52,3 +65,14 @@ macos/build/tests --live
 
 The live check lists ADB devices and verifies the launch arguments for each
 ready device without starting a mirror.
+
+Discovery parser and occupied-port checks:
+
+```sh
+swiftc -module-cache-path macos/build/modules macos/Devices.swift macos/DiscoveryTests.swift -o macos/build/discovery-tests
+macos/build/discovery-tests
+macos/build/discovery-tests --auto-live
+```
+
+The optional live check lists devices across discovered servers and verifies
+mirror launch arguments without starting a mirror.

@@ -19,7 +19,20 @@ struct DeviceTests {
         precondition(list.filter(\.ready).count == 3)
         precondition(Device.parse("List of devices attached\n\n").isEmpty)
         if CommandLine.arguments.contains("--live") {
-            let tools = Tools()
+            let args = CommandLine.arguments
+            let port: Int?
+            if let i = args.firstIndex(of: "--port") {
+                guard i + 1 < args.count, let value = Int(args[i + 1]), (1...65535).contains(value) else {
+                    fatalError("--port requires a number from 1 to 65535")
+                }
+                port = value
+            } else { port = nil }
+            let tools = Tools(serverPort: port)
+            if let port {
+                let probe = try tools.mirror(Device(id: "test", state: "device", model: nil))
+                precondition(probe.environment?["ANDROID_ADB_SERVER_PORT"] == String(port))
+                precondition(probe.environment?["ADB_SERVER_SOCKET"] == nil)
+            }
             let devices = try tools.devices()
             for device in devices where device.ready {
                 let process = try tools.mirror(device)

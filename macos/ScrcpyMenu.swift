@@ -1,3 +1,4 @@
+import ServiceManagement
 import SwiftUI
 
 @main
@@ -19,14 +20,18 @@ final class DeviceStore: ObservableObject {
     @Published var launchError: String?
     @Published private(set) var sessions: [String: Process] = [:]
 
+    func sessionKey(_ device: Device) -> String {
+        device.key
+    }
+
     func refresh() async {
         guard !scanning else { return }
         scanning = true
         defer { scanning = false }
         do {
-            let list = try await Task.detached { try Tools().devices() }.value
-            if devices != list { devices = list }
-            scanError = nil
+            let result = try await Task.detached { try ServerDiscovery.scan() }.value
+            if devices != result.devices { devices = result.devices }
+            scanError = result.warning
         } catch {
             devices = []
             scanError = error.localizedDescription
@@ -35,26 +40,76 @@ final class DeviceStore: ObservableObject {
 
     func toggle(_ device: Device) {
         launchError = nil
-        if let session = sessions[device.id] {
+        let key = sessionKey(device)
+        if let session = sessions[key] {
             if session.isRunning { session.terminate() }
             return
         }
         guard device.ready else { return }
         do {
-            let process = try Tools().mirror(device)
+            let process = try Tools(serverPort: device.serverPort, adbPath: device.adbPath).mirror(device)
             process.terminationHandler = { [weak self] finished in
                 Task { @MainActor in
-                    self?.sessions[device.id] = nil
+                    self?.sessions[key] = nil
                     if finished.terminationReason == .exit && finished.terminationStatus != 0 {
                         self?.launchError = "scrcpy exited for \(device.id) (code \(finished.terminationStatus)). Check the connection and try again."
                     }
                 }
             }
             try process.run()
-            sessions[device.id] = process
+            sessions[key] = process
         } catch {
             launchError = error.localizedDescription
         }
+    }
+}
+
+private struct LoginItemControl: View {
+    @State private var status = SMAppService.mainApp.status
+    @State private var failure: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Toggle("Launch at Mac Sign-In", isOn: Binding(
+                    get: { status == .enabled },
+                    set: update
+                ))
+                .toggleStyle(.checkbox)
+                .disabled(status == .requiresApproval)
+                Spacer()
+                if status == .requiresApproval {
+                    Button("Approve in System Settings…") {
+                        SMAppService.openSystemSettingsLoginItems()
+                    }
+                    .buttonStyle(.link)
+                }
+            }
+            if let failure {
+                Text(failure).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .font(.callout)
+        .padding(.horizontal, 16).padding(.vertical, 10)
+        .onAppear {
+            status = SMAppService.mainApp.status
+            failure = nil
+        }
+    }
+
+    private func update(_ enabled: Bool) {
+        let service = SMAppService.mainApp
+        failure = nil
+        do {
+            if enabled {
+                try service.register()
+            } else {
+                try service.unregister()
+            }
+        } catch {
+            failure = "Couldn’t change Launch at Mac Sign-In. \(error.localizedDescription)"
+        }
+        status = service.status
     }
 }
 
@@ -89,12 +144,16 @@ struct PickerPanel: View {
             } else {
                 ScrollView {
                     VStack(spacing: 0) {
-                        ForEach(store.devices) { device in
+                        ForEach(store.devices, id: \.key) { device in
                             row(device)
                         }
                     }.padding(6)
                 }
                 .frame(height: CGFloat(min(6, store.devices.count) * 68 + 12))
+            }
+            if let warning = store.scanError, !store.devices.isEmpty {
+                Text(warning).font(.caption).foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true).padding(12)
             }
             if let error = store.launchError {
                 HStack(alignment: .top) {
@@ -104,6 +163,8 @@ struct PickerPanel: View {
                         .buttonStyle(.plain).accessibilityLabel("Dismiss")
                 }.padding(12)
             }
+            Divider()
+            LoginItemControl()
             Divider()
             HStack {
                 Text("\(store.devices.filter(\.ready).count) ready")
@@ -122,7 +183,7 @@ struct PickerPanel: View {
     }
 
     private func row(_ device: Device) -> some View {
-        let active = store.sessions[device.id] != nil
+        let active = store.sessions[store.sessionKey(device)] != nil
         return Button { store.toggle(device) } label: {
             HStack(spacing: 12) {
                 Image(systemName: device.emulator ? "desktopcomputer" : "iphone")
@@ -132,7 +193,7 @@ struct PickerPanel: View {
                     Text(device.title).font(.headline)
                     Text(device.id).font(.system(.caption, design: .monospaced))
                         .truncationMode(.middle).foregroundStyle(.secondary)
-                    Text(active ? "Mirroring" : device.detail).font(.caption)
+                    Text((active ? "Mirroring" : device.detail) + " · ADB \(device.serverPort ?? 5037)").font(.caption)
                         .foregroundStyle(active ? Color.green : .secondary)
                 }.lineLimit(1)
                 Spacer(minLength: 0)

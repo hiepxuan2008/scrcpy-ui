@@ -1,9 +1,13 @@
 import Foundation
+import Darwin
 
 struct Device: Identifiable, Equatable {
     let id: String
     let state: String
     let model: String?
+    var serverPort: Int? = nil
+    var adbPath: String? = nil
+    var key: String { "\(serverPort ?? 5037):\(id)" }
 
     var ready: Bool { state == "device" }
     var emulator: Bool { id.hasPrefix("emulator-") }
@@ -40,7 +44,22 @@ struct Device: Identifiable, Equatable {
 }
 
 struct Tools {
-    private let environment = ProcessInfo.processInfo.environment
+    let serverPort: Int?
+    let adbPath: String?
+
+    init(serverPort: Int? = nil, adbPath: String? = nil) {
+        self.serverPort = serverPort
+        self.adbPath = adbPath
+    }
+
+    private var environment: [String: String] {
+        var env = ProcessInfo.processInfo.environment
+        if let serverPort {
+            env.removeValue(forKey: "ADB_SERVER_SOCKET")
+            env["ANDROID_ADB_SERVER_PORT"] = String(serverPort)
+        }
+        return env
+    }
 
     func find(_ name: String) -> String? {
         var dirs = (environment["PATH"] ?? "").components(separatedBy: ":")
@@ -54,12 +73,13 @@ struct Tools {
     }
 
     func devices() throws -> [Device] {
-        guard let adb = find("adb") else {
+        guard let adb = adbPath ?? find("adb") else {
             throw ToolError("Install Android SDK Platform-Tools to find devices.")
         }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: adb)
         process.arguments = ["devices", "-l"]
+        process.environment = environment
         let pipe = Pipe()
         process.standardOutput = pipe
         process.standardError = pipe
@@ -73,14 +93,19 @@ struct Tools {
             throw ToolError(output.split(whereSeparator: \.isNewline).last.map(String.init)
                             ?? "ADB did not respond. Try refreshing.")
         }
-        return Device.parse(output)
+        return Device.parse(output).map { item in
+            var device = item
+            device.serverPort = serverPort
+            device.adbPath = adb
+            return device
+        }
     }
 
     func mirror(_ device: Device) throws -> Process {
         guard let scrcpy = find("scrcpy") else {
             throw ToolError("Install scrcpy with brew install scrcpy, then try again.")
         }
-        guard let adb = find("adb") else { throw ToolError("ADB could not be found.") }
+        guard let adb = adbPath ?? find("adb") else { throw ToolError("ADB could not be found.") }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: scrcpy)
         process.arguments = ["--serial", device.id]
@@ -94,4 +119,131 @@ struct Tools {
 struct ToolError: LocalizedError {
     let errorDescription: String?
     init(_ message: String) { errorDescription = message }
+}
+
+struct AdbServer: Equatable {
+    let port: Int
+    let adbPath: String
+}
+struct ScanResult {
+    let devices: [Device]
+    let warning: String?
+}
+enum ServerDiscovery {
+    static func fieldsByPID(_ output: String) -> [Int: [String]] {
+        var result: [Int: [String]] = [:]
+        var pid: Int?
+        var isADB = false
+        for line in output.split(whereSeparator: \.isNewline) {
+            guard let kind = line.first else { continue }
+            switch kind {
+            case "p":
+                pid = Int(line.dropFirst())
+                isADB = false
+            case "c": isADB = line.dropFirst() == "adb"
+            case "n":
+                if isADB, let pid { result[pid, default: []].append(String(line.dropFirst())) }
+            default: break
+            }
+        }
+        return result
+    }
+    static func parse(processes: String, listeners: String, executables: String) -> [AdbServer] {
+        let sockets = fieldsByPID(listeners)
+        let paths = fieldsByPID(executables)
+        var found: [AdbServer] = []
+        var seen = Set<Int>()
+        for line in processes.split(whereSeparator: \.isNewline) {
+            let words = line.split(whereSeparator: \.isWhitespace).map(String.init)
+            guard words.count >= 3, let pid = Int(words[0]),
+                  words.contains("server") else { continue }
+            let port: Int?
+            if let i = words.firstIndex(of: "-L"), i + 1 < words.count {
+                let socket = words[i + 1]
+                guard socket.hasPrefix("tcp:") else { continue }
+                port = Int(socket.split(separator: ":").last ?? "")
+            } else if let i = words.firstIndex(of: "-P"), i + 1 < words.count {
+                port = Int(words[i + 1])
+            } else { port = 5037 }
+            guard let port, (1...65535).contains(port), !seen.contains(port) else { continue }
+            let listening = (sockets[pid] ?? []).contains { name in
+                guard let colon = name.lastIndex(of: ":") else { return false }
+                let host = String(name[..<colon])
+                let local = ["127.0.0.1", "0.0.0.0", "*", "[::1]", "[::]"].contains(host)
+                return local && Int(name[name.index(after: colon)...]) == port
+            }
+            guard listening, let path = (paths[pid] ?? []).first(where: {
+                URL(fileURLWithPath: $0).lastPathComponent == "adb"
+            }) else { continue }
+            found.append(AdbServer(port: port, adbPath: path))
+            seen.insert(port)
+        }
+        return found.sorted { $0.port < $1.port }
+    }
+    private static func run(_ path: String, _ args: [String], noMatchesOK: Bool = false) throws -> String {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: path)
+        process.arguments = args
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        DispatchQueue.global().asyncAfter(deadline: .now() + 4) {
+            if process.isRunning { process.terminate() }
+        }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        guard process.terminationStatus == 0 || (noMatchesOK && process.terminationStatus == 1) else {
+            throw ToolError("Could not discover local ADB servers.")
+        }
+        return String(decoding: data, as: UTF8.self)
+    }
+    static func discover() throws -> [AdbServer] {
+        let processes = try run("/bin/ps", ["-axo", "pid=,args="])
+        let listeners = try run("/usr/sbin/lsof", ["-nP", "-a", "-c", "adb", "-iTCP", "-sTCP:LISTEN", "-F", "pcn"], noMatchesOK: true)
+        let executables = try run("/usr/sbin/lsof", ["-nP", "-a", "-c", "adb", "-d", "txt", "-F", "pcn"], noMatchesOK: true)
+        return parse(processes: processes, listeners: listeners, executables: executables)
+            .filter { FileManager.default.isExecutableFile(atPath: $0.adbPath) }
+    }
+    static func portIsFree(_ port: Int) -> Bool {
+        let fd = socket(AF_INET, SOCK_STREAM, 0)
+        guard fd >= 0 else { return false }
+        defer { close(fd) }
+        var addr = sockaddr_in()
+        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = in_port_t(port).bigEndian
+        addr.sin_addr = in_addr(s_addr: in_addr_t(INADDR_ANY))
+        return withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) == 0
+            }
+        }
+    }
+
+    static func scan() throws -> ScanResult {
+        var warnings: [String] = []
+        let servers: [AdbServer]
+        do { servers = try discover() }
+        catch {
+            throw ToolError("Automatic ADB discovery failed: \(error.localizedDescription)")
+        }
+        var devices: [Device] = []
+        var succeeded = 0
+        for server in servers {
+            do {
+                devices += try Tools(serverPort: server.port, adbPath: server.adbPath).devices()
+                succeeded += 1
+            } catch { warnings.append("ADB \(server.port): \(error.localizedDescription)") }
+        }
+        if servers.isEmpty {
+            let port = 5037
+            if portIsFree(port) {
+                do { devices += try Tools(serverPort: port).devices(); succeeded += 1 }
+                catch { warnings.append("ADB \(port): \(error.localizedDescription)") }
+            } else { warnings.append("ADB \(port): unidentified listener; not probing it.") }
+        }
+        guard succeeded > 0 else { throw ToolError(warnings.joined(separator: "\n")) }
+        return ScanResult(devices: devices, warning: warnings.isEmpty ? nil : warnings.joined(separator: "\n"))
+    }
 }

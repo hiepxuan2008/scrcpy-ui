@@ -15,6 +15,10 @@ struct DeviceTests {
         """)
         precondition(list.count == 5)
         precondition(list[0].title == "Emulator 5556" && list[1].title == "Emulator 5600")
+        var named = list[0]
+        named.avdName = Device.parseAVDName("Checkout_Verify\r\nOK\r\n")
+        precondition(Device.parseAVDName("KO: unavailable") == nil)
+        precondition(named.title == "Checkout_Verify" && named.id == "emulator-5556")
         precondition(list[2].connection == "Wireless" && list[2].title == "Pixel 8")
         precondition(list.filter(\.ready).count == 3)
         precondition(Device.parse("List of devices attached\n\n").isEmpty)

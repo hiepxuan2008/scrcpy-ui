@@ -7,6 +7,7 @@ struct Device: Identifiable, Equatable {
     let model: String?
     var serverPort: Int? = nil
     var adbPath: String? = nil
+    var avdName: String? = nil
     var key: String { "\(serverPort ?? 5037):\(id)" }
 
     var ready: Bool { state == "device" }
@@ -16,7 +17,7 @@ struct Device: Identifiable, Equatable {
         return id.contains(":") || id.contains("._adb-tls-connect.") ? "Wireless" : "USB"
     }
     var title: String {
-        if emulator { return "Emulator " + id.dropFirst(9) }
+        if emulator { return avdName ?? ("Emulator " + id.dropFirst(9)) }
         return model ?? "Android device"
     }
     var detail: String {
@@ -26,6 +27,13 @@ struct Device: Identifiable, Equatable {
         case "offline": return "Offline · Reconnect the device"
         default: return state.capitalized
         }
+    }
+
+    static func parseAVDName(_ output: String) -> String? {
+        let lines = output.split(whereSeparator: \.isNewline)
+        guard lines.count == 2, lines.last == "OK" else { return nil }
+        let name = lines[0].trimmingCharacters(in: .whitespaces)
+        return name.isEmpty ? nil : name
     }
 
     static func parse(_ output: String) -> [Device] {
@@ -72,24 +80,30 @@ struct Tools {
             .first { FileManager.default.isExecutableFile(atPath: $0) }
     }
 
-    func devices() throws -> [Device] {
-        guard let adb = adbPath ?? find("adb") else {
-            throw ToolError("Install Android SDK Platform-Tools to find devices.")
-        }
+    private func runADB(_ adb: String, _ arguments: [String], timeout: TimeInterval,
+                        captureErrors: Bool = false) throws -> (Int32, String) {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: adb)
-        process.arguments = ["devices", "-l"]
+        process.arguments = arguments
         process.environment = environment
         let pipe = Pipe()
         process.standardOutput = pipe
-        process.standardError = pipe
+        process.standardError = captureErrors ? pipe : FileHandle.nullDevice
         try process.run()
-        DispatchQueue.global().asyncAfter(deadline: .now() + 8) {
+        DispatchQueue.global().asyncAfter(deadline: .now() + timeout) {
             if process.isRunning { process.terminate() }
         }
         let output = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
         process.waitUntilExit()
-        guard process.terminationStatus == 0, output.contains("List of devices attached") else {
+        return (process.terminationStatus, output)
+    }
+
+    func devices() throws -> [Device] {
+        guard let adb = adbPath ?? find("adb") else {
+            throw ToolError("Install Android SDK Platform-Tools to find devices.")
+        }
+        let (status, output) = try runADB(adb, ["devices", "-l"], timeout: 8, captureErrors: true)
+        guard status == 0, output.contains("List of devices attached") else {
             throw ToolError(output.split(whereSeparator: \.isNewline).last.map(String.init)
                             ?? "ADB did not respond. Try refreshing.")
         }
@@ -97,6 +111,11 @@ struct Tools {
             var device = item
             device.serverPort = serverPort
             device.adbPath = adb
+            if device.ready && device.emulator,
+               let (status, output) = try? runADB(adb, ["-s", device.id, "emu", "avd", "name"], timeout: 1),
+               status == 0 {
+                device.avdName = Device.parseAVDName(output)
+            }
             return device
         }
     }

@@ -210,6 +210,6 @@ struct PickerPanel: View {
         }
         .buttonStyle(.plain).disabled(!device.ready && !active)
         .onHover { hovered = $0 ? device.id : nil }
-        .help(device.id)
+        .help(device.avdName.map { "\($0) · \(device.id)" } ?? device.id)
     }
 }

@@ -8,6 +8,12 @@ struct Device: Identifiable, Equatable {
     var serverPort: Int? = nil
     var adbPath: String? = nil
     var avdName: String? = nil
+    var emulatorPID: Int?
+    var residentKB: Int?
+    var ramLabel: String? {
+        guard let residentKB else { return nil }
+        return "RAM " + ByteCountFormatter.string(fromByteCount: Int64(residentKB) * 1024, countStyle: .memory)
+    }
     var key: String { "\(serverPort ?? 5037):\(id)" }
 
     var ready: Bool { state == "device" }
@@ -120,6 +126,24 @@ struct Tools {
         }
     }
 
+    func shutdown(_ device: Device) throws {
+        guard device.ready, device.emulator, let pid = device.emulatorPID,
+              let adb = device.adbPath, let name = device.avdName,
+              let port = Int(device.id.dropFirst(9)),
+              try ServerDiscovery.emulatorPorts()[port] == pid else {
+            throw ToolError("Emulator changed or stopped. Refresh and try again.")
+        }
+        let target = ["-s", device.id, "emu"]
+        let (status, output) = try runADB(adb, target + ["avd", "name"], timeout: 2)
+        guard status == 0, Device.parseAVDName(output) == name else {
+            throw ToolError("Couldn’t verify the emulator name. Refresh and try again.")
+        }
+        let (code, response) = try runADB(adb, target + ["kill"], timeout: 5)
+        guard code == 0, !response.contains("KO:") else {
+            throw ToolError("Couldn’t shut down \(name).")
+        }
+    }
+
     func mirror(_ device: Device) throws -> Process {
         guard let scrcpy = find("scrcpy") else {
             throw ToolError("Install scrcpy with brew install scrcpy, then try again.")
@@ -149,19 +173,19 @@ struct ScanResult {
     let warning: String?
 }
 enum ServerDiscovery {
-    static func fieldsByPID(_ output: String) -> [Int: [String]] {
+    static func fieldsByPID(_ output: String, commandPrefix: String? = nil) -> [Int: [String]] {
         var result: [Int: [String]] = [:]
         var pid: Int?
-        var isADB = false
+        var matchesCommand = false
         for line in output.split(whereSeparator: \.isNewline) {
             guard let kind = line.first else { continue }
             switch kind {
             case "p":
                 pid = Int(line.dropFirst())
-                isADB = false
-            case "c": isADB = line.dropFirst() == "adb"
+                matchesCommand = false
+            case "c": matchesCommand = commandPrefix.map { line.dropFirst().hasPrefix($0) } ?? (line.dropFirst() == "adb")
             case "n":
-                if isADB, let pid { result[pid, default: []].append(String(line.dropFirst())) }
+                if matchesCommand, let pid { result[pid, default: []].append(String(line.dropFirst())) }
             default: break
             }
         }
@@ -240,6 +264,45 @@ enum ServerDiscovery {
         }
     }
 
+    static func emulatorPorts() throws -> [Int: Int] {
+        let sockets = try run("/usr/sbin/lsof", ["-nP", "-a", "-c", "qemu-system", "-iTCP",
+                                                 "-sTCP:LISTEN", "-Fpcn"], noMatchesOK: true)
+        return consolePorts(sockets)
+    }
+
+    static func consolePorts(_ sockets: String) -> [Int: Int] {
+        var result = [Int: Int]()
+        for (pid, addresses) in fieldsByPID(sockets, commandPrefix: "qemu-system-") {
+            let ports = Set(addresses.compactMap { address -> Int? in
+                guard address.hasPrefix("127.0.0.1:") || address.hasPrefix("[::1]:"),
+                      let value = address.split(separator: ":").last else { return nil }
+                return Int(value)
+            })
+            // Android listens on consecutive console and ADB ports.
+            for port in ports where ports.contains(port + 1) {
+                result[port] = pid
+            }
+        }
+        return result
+    }
+
+    private static func addMemoryUsage(to devices: inout [Device]) {
+        guard devices.contains(where: { $0.emulator }),
+              let ports = try? emulatorPorts(), !ports.isEmpty else { return }
+        let stats = (try? run("/bin/ps", ["-o", "pid=,rss=", "-p",
+                                         Set(ports.values).map(String.init).joined(separator: ",")])) ?? ""
+        var rss = [Int: Int]()
+        for line in stats.split(whereSeparator: \.isNewline) {
+            let fields = line.split(whereSeparator: \.isWhitespace)
+            if fields.count == 2, let pid = Int(fields[0]) { rss[pid] = Int(fields[1]) }
+        }
+        for i in devices.indices where devices[i].emulator {
+            guard let port = Int(devices[i].id.dropFirst(9)), let pid = ports[port] else { continue }
+            devices[i].emulatorPID = pid
+            devices[i].residentKB = rss[pid]
+        }
+    }
+
     static func scan() throws -> ScanResult {
         var warnings: [String] = []
         let servers: [AdbServer]
@@ -263,6 +326,7 @@ enum ServerDiscovery {
             } else { warnings.append("ADB \(port): unidentified listener; not probing it.") }
         }
         guard succeeded > 0 else { throw ToolError(warnings.joined(separator: "\n")) }
+        addMemoryUsage(to: &devices)
         return ScanResult(devices: devices, warning: warnings.isEmpty ? nil : warnings.joined(separator: "\n"))
     }
 }

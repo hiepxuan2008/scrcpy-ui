@@ -3,6 +3,8 @@ import Foundation
 @main
 struct DeviceTests {
     static func main() throws {
+        let ports = ServerDiscovery.consolePorts("p42\ncqemu-system-aarch64\nn127.0.0.1:5555\nn127.0.0.1:5554\np43\ncadb\nn127.0.0.1:5037")
+        precondition(ports == [5554: 42])
         let list = Device.parse("""
         * daemon started successfully *
         List of devices attached

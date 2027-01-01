@@ -34,7 +34,7 @@ struct DiscoveryTests {
         if CommandLine.arguments.contains("--auto-live") {
             let result = try ServerDiscovery.scan()
             for device in result.devices {
-                print(device.title, device.id, device.serverPort ?? 5037, device.adbPath ?? "")
+                print(device.title, device.ramLabel ?? "-", device.id, device.serverPort ?? 5037, device.adbPath ?? "")
                 if device.ready {
                     let process = try Tools(serverPort: device.serverPort, adbPath: device.adbPath).mirror(device)
                     precondition(process.environment?["ANDROID_ADB_SERVER_PORT"] == String(device.serverPort ?? 5037))

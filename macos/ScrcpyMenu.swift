@@ -38,6 +38,22 @@ final class DeviceStore: ObservableObject {
         }
     }
 
+    @Published var shuttingDown: Set<String> = []
+
+    func shutdown(_ device: Device) async {
+        guard shuttingDown.insert(device.id).inserted else { return }
+        defer { shuttingDown.remove(device.id) }
+        launchError = nil
+        do {
+            try await Task.detached {
+                try Tools(serverPort: device.serverPort, adbPath: device.adbPath).shutdown(device)
+            }.value
+            await refresh()
+        } catch {
+            launchError = error.localizedDescription
+        }
+    }
+
     func toggle(_ device: Device) {
         launchError = nil
         let key = sessionKey(device)
@@ -115,6 +131,7 @@ private struct LoginItemControl: View {
 
 struct PickerPanel: View {
     @ObservedObject var store: DeviceStore
+    @State private var pendingShutdown: Device?
     @State private var hovered: String?
 
     var body: some View {
@@ -173,7 +190,8 @@ struct PickerPanel: View {
                     .buttonStyle(.plain).keyboardShortcut("q")
             }.font(.callout).foregroundStyle(.secondary).padding(.horizontal, 16).padding(.vertical, 10)
         }
-        .frame(width: 386)
+        .frame(width: 436)
+        .onDisappear { pendingShutdown = nil }
         .task {
             while !Task.isCancelled {
                 await store.refresh()
@@ -184,14 +202,44 @@ struct PickerPanel: View {
 
     private func row(_ device: Device) -> some View {
         let active = store.sessions[store.sessionKey(device)] != nil
-        return Button { store.toggle(device) } label: {
+        return HStack(spacing: 6) {
+            if let target = pendingShutdown, target.key == device.key, target.emulatorPID == device.emulatorPID {
+                VStack(alignment: .leading) {
+                    Text("Shut down \(target.title)?").bold().lineLimit(1)
+                    Text("\(target.id) · Unsaved work may be lost.").font(.caption)
+                }
+                Spacer()
+                Button("Cancel") { pendingShutdown = nil }
+                Button("Shut Down", role: .destructive) {
+                    pendingShutdown = nil
+                    Task { await store.shutdown(target) }
+                }
+            } else {
+                mirrorButton(device, active: active)
+                if device.emulatorPID != nil && device.avdName != nil && device.ready {
+                    Button { pendingShutdown = device } label: {
+                        Image(systemName: "power").foregroundStyle(.red).frame(width: 28, height: 32)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Shut down \(device.title) on all ADB servers")
+                    .accessibilityLabel("Shut down \(device.title)")
+                }
+            }
+        }
+        .disabled(store.shuttingDown.contains(device.id))
+        .padding(.horizontal, 10).frame(height: 68)
+    }
+
+    private func mirrorButton(_ device: Device, active: Bool) -> some View {
+        Button { store.toggle(device) } label: {
             HStack(spacing: 12) {
                 Image(systemName: device.emulator ? "desktopcomputer" : "iphone")
                     .font(.system(size: 20)).frame(width: 26)
                     .foregroundStyle(device.ready ? Color.accentColor : .secondary)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(device.title).font(.headline)
-                    Text(device.id).font(.system(.caption, design: .monospaced))
+                    Text(device.id + (device.ramLabel.map { " · " + $0 } ?? "")).font(.system(.caption, design: .monospaced))
                         .truncationMode(.middle).foregroundStyle(.secondary)
                     Text((active ? "Mirroring" : device.detail) + " · ADB \(device.serverPort ?? 5037)").font(.caption)
                         .foregroundStyle(active ? Color.green : .secondary)
@@ -203,7 +251,7 @@ struct PickerPanel: View {
                         .foregroundStyle(active ? Color.red : Color.accentColor)
                 }
             }
-            .padding(.horizontal, 10).frame(height: 68)
+            .frame(height: 68)
             .background(hovered == device.id ? Color.primary.opacity(0.07) : .clear,
                         in: RoundedRectangle(cornerRadius: 10))
             .contentShape(Rectangle())

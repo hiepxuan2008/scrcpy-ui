@@ -7,7 +7,7 @@ that device’s session.
 
 <img src="assets/scrcpy-menu.png" width="386" alt="Scrcpy Menu showing Mirror controls for a USB phone, a wireless phone, and an emulator" />
 
-[**Download Scrcpy Menu 1.0**](https://github.com/hiepxuan2008/scrcpy-ui/releases/download/menu-v1.0/Scrcpy-Menu-1.0-macOS-universal.zip)
+[**Download Scrcpy Menu 1.2**](https://github.com/hiepxuan2008/scrcpy-ui/releases/download/menu-v1.2/Scrcpy-Menu-1.2-macOS-universal.zip)
 for Apple Silicon and Intel Macs running macOS 13 or later.
 The app requires scrcpy and ADB and is not notarized by Apple.
 [Installation and build instructions](macos/README.md)

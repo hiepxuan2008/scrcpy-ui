@@ -138,6 +138,9 @@ struct PickerPanel: View {
         VStack(spacing: 0) {
             HStack {
                 Text("scrcpy").font(.title2.bold())
+                if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String {
+                    Text("v\(version)").font(.subheadline).foregroundStyle(.secondary)
+                }
                 Spacer()
                 Button { Task { await store.refresh() } } label: {
                     Image(systemName: "arrow.clockwise")
